@@ -1,0 +1,13 @@
+[configuration]
+
+entry_symbol = "cluster_3d_init"
+compatibility_minimum = 4.6
+
+[libraries]
+
+windows.debug.x86_64 = "res://addons/cluster_3d/bin/libcluster_3d.windows.debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/cluster_3d/bin/libcluster_3d.windows.release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/cluster_3d/bin/libcluster_3d.linux.debug.x86_64.so"
+linux.release.x86_64 = "res://addons/cluster_3d/bin/libcluster_3d.linux.release.x86_64.so"
+macos.debug = "res://addons/cluster_3d/bin/libcluster_3d.macos.debug.framework"
+macos.release = "res://addons/cluster_3d/bin/libcluster_3d.macos.release.framework"

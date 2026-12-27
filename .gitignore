@@ -1,0 +1,24 @@
+# Built files
+project/addons/cluster_3d/bin/
+src/gen/
+compile_commands.json
+*.os
+*.obj
+*.o
+*.zip
+
+# SCons
+.scons-cache/
+.sconf_temp
+.sconsign.dblite
+*.pyc
+
+# Godot
+project/.godot/
+export_presets.cfg
+
+# Systems and editors
+.DS_Store
+.vscode/
+.vs/
+.idea/

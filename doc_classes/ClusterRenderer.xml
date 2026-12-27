@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ClusterRenderer" inherits="RefCounted" experimental="" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		Draws many instances of a [ClusterMesh], and picks the level of detail of every part on the GPU.
+	</brief_description>
+	<description>
+		Each frame, a compute shader picks the clusters to draw for all instances. They are drawn with one indirect MultiMesh for each surface, and another for its shadows. The CPU does almost no work.
+		Most scenes should use [ClusterInstance3D] or [ClusterMultiMeshInstance3D] instead, which do all of this, and fall back to normal meshes when needed.
+		[codeblock]
+		var renderer := ClusterRenderer.new() # Keep a reference to this
+
+		func _ready() -> void:
+		    renderer.scenario = get_world_3d().scenario
+		    renderer.cluster_mesh = load("res://rock_clusters.res")
+		    renderer.instances = [Transform3D(), Transform3D(Basis(), Vector3(5, 0, 0))]
+
+		func _process(_delta: float) -> void:
+		    var camera: Camera3D = get_viewport().get_camera_3d()
+		    var height: float = get_viewport().get_visible_rect().size.y
+		    var pixels: float = 1.0 # Error to allow on screen
+		    renderer.update(camera.global_position, pixels * 2.0 * tan(deg_to_rad(camera.fov) / 2.0) / height)
+		[/codeblock]
+		This is a work in progress, with these limits:
+		- Materials of the mesh are not used. Set [member materials], or change the one from [method get_material].
+		- All viewports and shadows show the clusters that were picked for the last camera given to [method update].
+		- Clusters that are off screen, or hidden behind others, are also drawn. Only the nodes can leave them out, see [method set_max_culling].
+		- The Compatibility renderer is not supported.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_culling" qualifiers="const">
+			<return type="int" enum="ClusterRenderer.Culling" />
+			<description>
+				Returns what is left out now. This can be less than [method get_max_culling], as listed in [method set_max_culling].
+			</description>
+		</method>
+		<method name="get_drawn_cluster_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of clusters drawn a few frames ago.
+			</description>
+		</method>
+		<method name="get_drawn_triangle_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of triangles in the clusters picked a few frames ago.
+			</description>
+		</method>
+		<method name="get_instance_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of instances.
+			</description>
+		</method>
+		<method name="get_material" qualifiers="const">
+			<return type="ShaderMaterial" />
+			<description>
+				Returns the material used to draw surfaces without one in [member materials]. Its [code]albedo[/code] and [code]roughness[/code] parameters can be changed. Don't replace the shader, as it reads the clusters.
+			</description>
+		</method>
+		<method name="get_max_culling" qualifiers="static">
+			<return type="int" enum="ClusterRenderer.Culling" />
+			<description>
+				Returns the value given to [method set_max_culling]. The default is [constant CULLING_OCCLUSION].
+			</description>
+		</method>
+		<method name="get_wanted_cluster_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many clusters were needed for one surface a few frames ago, if that was more than there was space for, otherwise 0. See [member max_clusters].
+			</description>
+		</method>
+		<method name="is_supported" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns false if clusters can't be drawn, as there is no [RenderingDevice]. This is the case in the Compatibility renderer, and with [code]--headless[/code].
+			</description>
+		</method>
+		<method name="read_late_count">
+			<return type="int" />
+			<description>
+				Returns how many clusters were hidden in the last frame, but found to be visible while rendering this frame. This waits for the GPU, which is very slow, so only use it for debugging.
+			</description>
+		</method>
+		<method name="read_selection">
+			<return type="PackedInt32Array[]" />
+			<description>
+				Returns the ids of the clusters that are drawn for each instance. This waits for the GPU, which is very slow, so only use it for debugging.
+			</description>
+		</method>
+		<method name="read_shadow_selection">
+			<return type="PackedInt32Array[]" />
+			<description>
+				As [method read_selection], but returns the clusters that cast shadows.
+			</description>
+		</method>
+		<method name="set_max_culling" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="culling" type="int" enum="ClusterRenderer.Culling" />
+			<description>
+				Sets what [ClusterInstance3D] and [ClusterMultiMeshInstance3D] leave out when drawing, in all worlds. Shadows are always complete.
+				With [constant CULLING_OCCLUSION], clusters that were hidden in the last frame are tested again while rendering. If they have come into view, they are drawn in the same frame, together with transparent objects. In that one frame they don't receive screen space effects such as SSAO, SSIL and SSR, and transparent materials that read the depth or screen texture don't see them. If this is noticeable, use [constant CULLING_FRUSTUM].
+				The test uses a compositor effect. It runs along with a [Compositor] on your [Camera3D] or [WorldEnvironment], which isn't changed. A compositor that was set with [method RenderingServer.camera_set_compositor] or [method RenderingServer.scenario_set_compositor] is replaced.
+				Everything is drawn if SDFGI is enabled, or if there is a visible [GPUParticlesCollisionHeightField3D] in the world, as these also use the clusters picked for the camera.
+			</description>
+		</method>
+		<method name="set_timestamps_enabled" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				If enabled, the GPU time of picking clusters is captured, for [method RenderingDevice.get_captured_timestamp_gpu_time]. The names are [code]Cluster3D Select Begin[/code] and [code]Cluster3D Select End[/code] for each renderer, and [code]Cluster3D Retest Begin[/code], [code]Cluster3D Retest Depth[/code] and [code]Cluster3D Retest End[/code] in the middle of rendering.
+			</description>
+		</method>
+		<method name="update">
+			<return type="void" />
+			<param index="0" name="camera_position" type="Vector3" />
+			<param index="1" name="error_per_distance" type="float" />
+			<param index="2" name="error" type="float" default="0.0" />
+			<description>
+				Picks the clusters to draw, as in [method ClusterMesh.select_clusters_from], but with the camera position in global space. [param error] is allowed at any distance, for cameras without perspective. Call this every frame, or when the camera has moved. Until the first call nothing is drawn.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cast_shadows" type="int" setter="set_cast_shadows" getter="get_cast_shadows" enum="RenderingServer.ShadowCastingSetting" default="1">
+			Whether instances are visible, cast shadows, or both.
+		</member>
+		<member name="cluster_mesh" type="ClusterMesh" setter="set_cluster_mesh" getter="get_cluster_mesh">
+			The mesh to draw. It is uploaded to the GPU when set. If it is built again, set this again.
+		</member>
+		<member name="debug_colors" type="int" setter="set_debug_colors" getter="get_debug_colors" enum="ClusterMesh.DebugColors" default="0">
+			Colors that show how the clusters were made.
+		</member>
+		<member name="instances" type="Transform3D[]" setter="set_instances" getter="get_instances" default="[]">
+			Where to draw the mesh, relative to [member transform]. Changing this uploads all of them, and nothing is drawn until the next [method update].
+		</member>
+		<member name="layers" type="int" setter="set_layers" getter="get_layers" default="1">
+			The render layers to draw on, as in [member VisualInstance3D.layers].
+		</member>
+		<member name="materials" type="Material[]" setter="set_materials" getter="get_materials" default="[]">
+			A material for each surface of the mesh. Its look is copied, and updated when it changes. Only opaque [StandardMaterial3D] and [ORMMaterial3D] are supported, without features listed in [ClusterInstance3D]. Others are ignored.
+		</member>
+		<member name="max_clusters" type="int" setter="set_max_clusters" getter="get_max_clusters" default="262144">
+			The most clusters that can be drawn at once for each surface. The memory used is up to 80 bytes for each, the same for shadows, and about the same again for culling. If more are needed, everything is drawn with less detail so that it fits. There is always space for the lowest detail of all instances, even if this is less.
+		</member>
+		<member name="scenario" type="RID" setter="set_scenario" getter="get_scenario" default="RID()">
+			The world to draw in, from [member World3D.scenario].
+		</member>
+		<member name="transform" type="Transform3D" setter="set_transform" getter="get_transform" default="Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)">
+			Moves all instances.
+		</member>
+		<member name="visible" type="bool" setter="set_visible" getter="is_visible" default="true">
+			If false, nothing is drawn, and [method update] does nothing.
+		</member>
+	</members>
+	<constants>
+		<constant name="CULLING_NONE" value="0" enum="Culling">
+			Everything is drawn.
+		</constant>
+		<constant name="CULLING_FRUSTUM" value="1" enum="Culling">
+			Clusters that are off screen aren't drawn.
+		</constant>
+		<constant name="CULLING_OCCLUSION" value="2" enum="Culling">
+			Clusters that are off screen, or hidden behind other things, aren't drawn.
+		</constant>
+	</constants>
+</class>

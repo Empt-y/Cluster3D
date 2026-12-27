@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ClusterMultiMeshInstance3D" inherits="MultiMeshInstance3D" experimental="" api_type="extension" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+	<brief_description>
+		A [MultiMeshInstance3D] that is drawn as many small clusters, each with its own level of detail.
+	</brief_description>
+	<description>
+		Use this in place of a [MultiMeshInstance3D] for many copies of a solid, detailed mesh, such as rocks. Unlike there, each copy, and each part of it, has its own level of detail. See [ClusterInstance3D] for how it works.
+		[b]Note:[/b] Call [method refresh] after changing transforms or colors in the [MultiMesh], as Godot doesn't tell when they change. Custom data is ignored.
+		The mesh is drawn as usual whenever clusters can't be used. [method get_cluster_status] says why. This is the case when:
+		- Not using the Forward+ renderer.
+		- More than one camera sees the mesh, such as in multiple editor viewports, in a [SubViewport] that shares the world, or in XR.
+		- A visible [ReflectionProbe] sees the mesh. Set [member VisualInstance3D.layers] and [member ReflectionProbe.cull_mask] so it doesn't.
+		- A material isn't an opaque [StandardMaterial3D] or [ORMMaterial3D], or uses alpha scissor, distance or proximity fade, a next pass, billboards, grow, per-vertex shading, special depth or stencil settings, height maps, refraction, subsurface scattering or detail textures.
+		- [member GeometryInstance3D.material_overlay], [member GeometryInstance3D.transparency], [member GeometryInstance3D.visibility_range_begin], [member GeometryInstance3D.visibility_range_fade_mode] or [member Node3D.visibility_parent] are used.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_cluster_renderer" qualifiers="const">
+			<return type="ClusterRenderer" />
+			<description>
+				Returns what draws this node if [method is_drawing_clusters], otherwise null. It can be shared with other nodes. Use it only to read statistics, as changes may be overwritten.
+			</description>
+		</method>
+		<method name="get_cluster_status" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns a message that says if clusters are drawn, or why not.
+			</description>
+		</method>
+		<method name="is_drawing_clusters" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns true if this is drawn with clusters now.
+			</description>
+		</method>
+		<method name="refresh">
+			<return type="void" />
+			<description>
+				Reads all instances from the [MultiMesh] again before the next frame. Call this after changing their transforms or colors.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="cluster_error" type="float" setter="set_cluster_error" getter="get_cluster_error" default="2.0">
+			How far the surface may be off on screen, in pixels. Higher values are faster, and lower values keep more small details.
+			Shadows of directional lights that are too fine for the shadow map are also simplified.
+		</member>
+		<member name="cluster_mesh" type="ClusterMesh" setter="set_cluster_mesh" getter="get_cluster_mesh">
+			Saved clusters of the mesh. Without them, clusters are built in the background whenever the mesh is loaded, and the mesh is drawn as usual until they are ready. Use the [b]Save Clusters...[/b] button in the inspector to make them. If they don't match the mesh anymore they are ignored.
+		</member>
+		<member name="use_clusters" type="bool" setter="set_use_clusters" getter="get_use_clusters" default="true">
+			If false, the mesh is drawn as usual.
+		</member>
+	</members>
+</class>
