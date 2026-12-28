@@ -325,6 +325,7 @@ Error ClusterMesh::build_from_arrays(const TypedArray<Array> &p_arrays) {
 	clodConfig config = clodDefaultConfig(MAX_TRIANGLES);
 	config.partition_sort = true; // Keeps neighbors close in memory
 	config.optimize_bounds = true; // Tighter cluster spheres for culling
+	config.simplify_preserve_folds = true; // Or thin parts can get holes
 
 	std::vector<unsigned int> indices;
 	std::vector<Cluster> clusters;

@@ -139,7 +139,7 @@
 			The render layers to draw on, as in [member VisualInstance3D.layers].
 		</member>
 		<member name="materials" type="Material[]" setter="set_materials" getter="get_materials" default="[]">
-			A material for each surface of the mesh. Its look is copied, and updated when it changes. Only opaque [StandardMaterial3D] and [ORMMaterial3D] are supported, without features listed in [ClusterInstance3D]. Others are ignored.
+			A material for each surface of the mesh. Its look is copied, and updated when it changes. Only [StandardMaterial3D] and [ORMMaterial3D] are supported, without features listed in [ClusterInstance3D]. Others are ignored.
 		</member>
 		<member name="max_clusters" type="int" setter="set_max_clusters" getter="get_max_clusters" default="262144">
 			The most clusters that can be drawn at once for each surface. The memory used is up to 80 bytes for each, the same for shadows, and about the same again for culling. If more are needed, everything is drawn with less detail so that it fits. There is always space for the lowest detail of all instances, even if this is less.

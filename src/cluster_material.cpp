@@ -164,6 +164,9 @@ vec4 triplanar_texture(sampler2D p_sampler, vec3 p_weights, vec3 p_triplanar_pos
 		code += "	albedo_tex *= COLOR;\n";
 	}
 	code += "	ALBEDO = albedo.rgb * albedo_tex.rgb;\n";
+	if (ClusterMaterial::is_cutout(p_mat)) {
+		code += "	ALPHA *= albedo.a * albedo_tex.a;\n" + String(ClusterMaterial::CUTOUT_CODE);
+	}
 	if (p_orm) {
 		code += "	vec4 orm_tex = " + sample(p_mat, "texture_orm") + ";\n	ROUGHNESS = orm_tex.g;\n	METALLIC = orm_tex.b;\n";
 	} else {
@@ -218,9 +221,13 @@ const char *ClusterMaterial::get_problem(const Ref<Material> &p_material) {
 	if (!mat) {
 		return "Custom shaders are not supported";
 	}
-	if (mat->get_transparency() != Mat::TRANSPARENCY_DISABLED || mat->get_blend_mode() != Mat::BLEND_MODE_MIX ||
+	const bool is_cutout = mat->get_transparency() == Mat::TRANSPARENCY_ALPHA_SCISSOR;
+	if ((mat->get_transparency() != Mat::TRANSPARENCY_DISABLED && !is_cutout) || mat->get_blend_mode() != Mat::BLEND_MODE_MIX ||
 			mat->get_feature(Mat::FEATURE_REFRACTION) || mat->get_flag(Mat::FLAG_USE_SHADOW_TO_OPACITY)) {
 		return "Transparent materials are not supported";
+	}
+	if (is_cutout && mat->get_alpha_antialiasing() != Mat::ALPHA_ANTIALIASING_OFF) {
+		return "Alpha antialiasing is not supported";
 	}
 	if (mat->get_distance_fade() != Mat::DISTANCE_FADE_DISABLED || mat->is_proximity_fade_enabled()) {
 		return "Materials that fade by distance are not supported";
@@ -248,6 +255,10 @@ const char *ClusterMaterial::get_problem(const Ref<Material> &p_material) {
 	return nullptr;
 }
 
+bool ClusterMaterial::is_cutout(const BaseMaterial3D *p_mat) {
+	return p_mat->get_transparency() == Mat::TRANSPARENCY_ALPHA_SCISSOR;
+}
+
 uint64_t ClusterMaterial::get_code_key(const BaseMaterial3D *p_mat) {
 	uint64_t key = Object::cast_to<ORMMaterial3D>(p_mat) != nullptr ? 1 : 0;
 	const auto add = [&key](const int p_value, const int p_bits) { key = (key << p_bits) | uint64_t(p_value); };
@@ -261,6 +272,7 @@ uint64_t ClusterMaterial::get_code_key(const BaseMaterial3D *p_mat) {
 				 Mat::FEATURE_ANISOTROPY, Mat::FEATURE_AMBIENT_OCCLUSION, Mat::FEATURE_BACKLIGHT, Mat::FEATURE_BENT_NORMAL_MAPPING }) {
 		add(p_mat->get_feature(feature), 1);
 	}
+	add(is_cutout(p_mat), 1);
 	add(p_mat->get_texture_filter(), 3);
 	add(p_mat->get_cull_mode(), 2);
 	add(p_mat->get_diffuse_mode(), 2);
@@ -294,6 +306,9 @@ String ClusterMaterial::get_code(const BaseMaterial3D *p_mat) {
 	const String filter = ", " + get_filter(p_mat) + ";\n";
 	code += "\nuniform vec4 albedo : source_color;\nuniform sampler2D texture_albedo : source_color" + filter;
 	code += "uniform vec3 uv1_scale;\nuniform vec3 uv1_offset;\nuniform vec3 uv2_scale;\nuniform vec3 uv2_offset;\n";
+	if (is_cutout(p_mat)) {
+		code += "uniform float alpha_scissor_threshold;\n";
+	}
 	if (orm) {
 		code += "uniform sampler2D texture_orm : hint_roughness_g" + filter;
 	} else {
@@ -349,6 +364,9 @@ void ClusterMaterial::copy_parameters(const BaseMaterial3D *p_from, const Ref<Sh
 	}
 	set("albedo", p_from->get_albedo());
 	set_texture("texture_albedo", Mat::TEXTURE_ALBEDO);
+	if (is_cutout(p_from)) {
+		set("alpha_scissor_threshold", p_from->get_alpha_scissor_threshold());
+	}
 	set("uv1_scale", p_from->get_uv1_scale());
 	set("uv1_offset", p_from->get_uv1_offset());
 	set("uv2_scale", p_from->get_uv2_scale());
@@ -406,6 +424,15 @@ void ClusterMaterial::copy_parameters(const BaseMaterial3D *p_from, const Ref<Sh
 	if (p_from->get_flag(Mat::FLAG_UV2_USE_TRIPLANAR)) {
 		set("uv2_blend_sharpness", p_from->get_uv2_triplanar_blend_sharpness());
 	}
+}
+
+String ClusterMaterial::get_cutout_shadow_code(const BaseMaterial3D *p_mat, const BaseMaterial3D::CullMode p_cull_mode) {
+	return get_code(p_mat).replace(CULL_MODES[CLAMP(int(p_mat->get_cull_mode()), 0, 2)], CULL_MODES[CLAMP(int(p_cull_mode), 0, 2)]);
+}
+
+String ClusterMaterial::get_late_code(const String &p_code) {
+	const int end = int(p_code.rfind("}"));
+	return p_code.substr(0, end).replace("depth_draw_opaque", "depth_draw_always").replace(CUTOUT_CODE, "	if (ALPHA < alpha_scissor_threshold) {\n		discard;\n	}\n") + "	ALPHA = 1.0;\n}\n";
 }
 
 String ClusterMaterial::get_shadow_code(const BaseMaterial3D::CullMode p_cull_mode) {

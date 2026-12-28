@@ -126,9 +126,14 @@ TypedArray<RID> to_rids(const std::vector<RID> &p_rids) {
 	return rids;
 }
 
+int64_t get_max_texture_size() {
+	RenderingDevice *rd = RS->get_rendering_device();
+	return rd ? rd->limit_get(RenderingDevice::LIMIT_MAX_TEXTURE_SIZE_2D) : 16384;
+}
+
 // Pads the data to whole rows
-PackedByteArray to_texture_bytes(const std::vector<float> &p_data, const int p_channels) {
-	const size_t row = size_t(ClusterRenderer::TEXTURE_WIDTH) * p_channels;
+PackedByteArray to_texture_bytes(const std::vector<float> &p_data, const int p_channels, const int p_width) {
+	const size_t row = size_t(p_width) * p_channels;
 	PackedByteArray bytes;
 	bytes.resize(MAX(size_t(1), (p_data.size() + row - 1) / row) * row * sizeof(float));
 	bytes.fill(0);
@@ -138,12 +143,12 @@ PackedByteArray to_texture_bytes(const std::vector<float> &p_data, const int p_c
 	return bytes;
 }
 
-RID create_texture(RenderingDevice *p_rd, const PackedByteArray &p_data, const RenderingDevice::DataFormat p_format, const int p_texel_size) {
+RID create_texture(RenderingDevice *p_rd, const PackedByteArray &p_data, const RenderingDevice::DataFormat p_format, const int p_texel_size, const int p_width) {
 	Ref<RDTextureFormat> format;
 	format.instantiate();
 	format->set_format(p_format);
-	format->set_width(ClusterRenderer::TEXTURE_WIDTH);
-	format->set_height(p_data.size() / (ClusterRenderer::TEXTURE_WIDTH * p_texel_size));
+	format->set_width(p_width);
+	format->set_height(p_data.size() / (int64_t(p_width) * p_texel_size));
 	format->set_usage_bits(RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice::TEXTURE_USAGE_CAN_UPDATE_BIT);
 	Ref<RDTextureView> view;
 	view.instantiate();
@@ -195,13 +200,9 @@ void free_multimesh(const RID &p_multimesh) {
 	}
 }
 
-// Makes a shader draw in the transparent pass, but look the same
-String to_late_code(const String &p_code) {
-	const int end = int(p_code.rfind("}"));
-	return p_code.substr(0, end).replace("depth_draw_opaque", "depth_draw_always") + "	ALPHA = 1.0;\n}\n";
-}
-
 } // namespace
+
+int ClusterRenderer::_max_texture_height = 0;
 
 ///////////////////////////
 // Private Functions
@@ -340,6 +341,7 @@ void ClusterRenderer::_set_cluster_textures(const Ref<ShaderMaterial> &p_materia
 	p_material->set_shader_parameter("_cluster_vertices", _vertex_texture);
 	p_material->set_shader_parameter("_cluster_attributes", _attribute_texture);
 	p_material->set_shader_parameter("_cluster_extras", _extra_texture);
+	p_material->set_shader_parameter("_cluster_texture_bits", _texture_bits);
 }
 
 void ClusterRenderer::_set_list_material(DrawList &r_list, const Ref<ShaderMaterial> &p_material) const {
@@ -379,7 +381,7 @@ void ClusterRenderer::_update_materials() {
 					Ref<Shader> &shader = _late_shaders[key];
 					if (shader.is_null()) {
 						shader.instantiate();
-						shader->set_code(to_late_code(_shaders[key]->get_code()));
+						shader->set_code(ClusterMaterial::get_late_code(_shaders[key]->get_code()));
 					}
 					surface.late_material.instantiate();
 					surface.late_material->set_shader(shader);
@@ -409,17 +411,22 @@ void ClusterRenderer::_update_materials() {
 		if (shadow.instance.is_valid()) {
 			const bool double_sided = _cast_shadows == RenderingServer::SHADOW_CASTING_SETTING_DOUBLE_SIDED;
 			const int cull_mode = double_sided ? BaseMaterial3D::CULL_DISABLED : (base ? int(base->get_cull_mode()) : int(BaseMaterial3D::CULL_BACK));
-			if (surface.shadow_material.is_null() || surface.shadow_cull_mode != cull_mode) {
-				Ref<Shader> &shader = _shadow_shaders[cull_mode];
+			const bool is_cutout = base && ClusterMaterial::is_cutout(base);
+			const uint64_t key = uint64_t(cull_mode) | (is_cutout ? (ClusterMaterial::get_code_key(base) << 3) | 4 : 0);
+			if (surface.shadow_material.is_null() || surface.shadow_key != key) {
+				Ref<Shader> &shader = _shadow_shaders[key];
 				if (shader.is_null()) {
 					shader.instantiate();
-					shader->set_code(ClusterMaterial::get_shadow_code(BaseMaterial3D::CullMode(cull_mode)));
+					const BaseMaterial3D::CullMode cull = BaseMaterial3D::CullMode(cull_mode);
+					shader->set_code(is_cutout ? ClusterMaterial::get_cutout_shadow_code(base, cull) : ClusterMaterial::get_shadow_code(cull));
 				}
 				surface.shadow_material.instantiate();
 				surface.shadow_material->set_shader(shader);
-				surface.shadow_cull_mode = cull_mode;
-				surface.shadow_material->set_shader_parameter("_cluster_indices", _index_texture);
-				surface.shadow_material->set_shader_parameter("_cluster_vertices", _vertex_texture);
+				surface.shadow_key = key;
+				_set_cluster_textures(surface.shadow_material);
+			}
+			if (is_cutout) {
+				ClusterMaterial::copy_parameters(base, surface.shadow_material);
 			}
 			_set_list_material(shadow, surface.shadow_material);
 		}
@@ -428,11 +435,12 @@ void ClusterRenderer::_update_materials() {
 
 void ClusterRenderer::_gpu_set_mesh(const Dictionary &p_buffers, const Ref<RefCounted> &p_self) {
 	RenderingDevice *rd = RS->get_rendering_device();
+	const int width = p_buffers["texture_width"];
 	const TypedArray<RID> old = to_rids({ _gpu_indices, _gpu_vertices, _gpu_attributes, _gpu_extras, _gpu_clusters, _gpu_groups, _gpu_counts, _gpu_unused, _gpu_culling });
-	_gpu_indices = create_texture(rd, p_buffers["indices"], RenderingDevice::DATA_FORMAT_R32_SFLOAT, 4);
-	_gpu_vertices = create_texture(rd, p_buffers["vertices"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16);
-	_gpu_attributes = create_texture(rd, p_buffers["attributes"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16);
-	_gpu_extras = create_texture(rd, p_buffers["extras"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16);
+	_gpu_indices = create_texture(rd, p_buffers["indices"], RenderingDevice::DATA_FORMAT_R32_SFLOAT, 4, width);
+	_gpu_vertices = create_texture(rd, p_buffers["vertices"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16, width);
+	_gpu_attributes = create_texture(rd, p_buffers["attributes"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16, width);
+	_gpu_extras = create_texture(rd, p_buffers["extras"], RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT, 16, width);
 	// Replace the old textures before freeing them. Never set these to an empty RID first, or they get a new id,
 	// and the material would still use the old one
 	_index_texture->set_texture_rd_rid(_gpu_indices);
@@ -814,7 +822,7 @@ ClusterRenderer::ClusterRenderer() {
 	_extra_texture.instantiate();
 	Ref<Shader> late_shader;
 	late_shader.instantiate();
-	late_shader->set_code(to_late_code(_shader->get_code()));
+	late_shader->set_code(ClusterMaterial::get_late_code(_shader->get_code()));
 	_late_material.instantiate();
 	_late_material->set_shader(late_shader);
 	_late_material->set_render_priority(Material::RENDER_PRIORITY_MIN);
@@ -854,20 +862,31 @@ bool ClusterRenderer::is_supported() {
 	return RS->get_rendering_device() != nullptr;
 }
 
+bool ClusterRenderer::is_too_large(const Ref<ClusterMesh> &p_mesh) {
+	const int64_t width = get_max_texture_size();
+	const int64_t height = _max_texture_height > 0 ? _max_texture_height : width;
+	return p_mesh->get_vertex_count() > MAX_EXACT_FLOAT || p_mesh->get_indices().size() > width * height;
+}
+
 void ClusterRenderer::set_cluster_mesh(const Ref<ClusterMesh> &p_mesh) {
 	if (!is_supported()) {
 		LOG(ERROR, "Clusters can only be drawn with the Forward+ or Mobile renderer");
 		return;
 	}
 	Ref<ClusterMesh> mesh = p_mesh;
-	if (mesh.is_valid() && mesh->is_built()) {
-		const int64_t max_texels = int64_t(TEXTURE_WIDTH) * RS->get_rendering_device()->limit_get(RenderingDevice::LIMIT_MAX_TEXTURE_SIZE_2D);
-		if (mesh->get_indices().size() > max_texels || mesh->get_indices().size() / 3 > MAX_EXACT_FLOAT || mesh->get_vertex_count() > MAX_EXACT_FLOAT) {
-			LOG(ERROR, "This mesh has too many triangles to draw as clusters");
-			mesh.unref();
-		}
+	if (mesh.is_valid() && is_too_large(mesh)) {
+		LOG(ERROR, "This mesh has too many triangles to draw as clusters");
+		mesh.unref();
 	}
 	_cluster_mesh = mesh;
+	_texture_bits = MIN_TEXTURE_BITS;
+	const int64_t max_height = _max_texture_height > 0 ? _max_texture_height : get_max_texture_size();
+	while (mesh.is_valid() && mesh->get_indices().size() > (max_height << _texture_bits)) {
+		_texture_bits++;
+	}
+	const int texture_width = 1 << _texture_bits;
+	_material->set_shader_parameter("_cluster_texture_bits", _texture_bits);
+	_late_material->set_shader_parameter("_cluster_texture_bits", _texture_bits);
 	_create_surfaces();
 
 	// These stay empty without a mesh
@@ -924,10 +943,11 @@ void ClusterRenderer::set_cluster_mesh(const Ref<ClusterMesh> &p_mesh) {
 	}
 	const std::vector<GpuCounts> counts(_surfaces.size(), GpuCounts{});
 	Dictionary buffers;
-	buffers["indices"] = to_texture_bytes(indices, 1);
-	buffers["vertices"] = to_texture_bytes(vertices, 4);
-	buffers["attributes"] = to_texture_bytes(attributes, 4);
-	buffers["extras"] = to_texture_bytes(extras, 4);
+	buffers["indices"] = to_texture_bytes(indices, 1, texture_width);
+	buffers["vertices"] = to_texture_bytes(vertices, 4, texture_width);
+	buffers["attributes"] = to_texture_bytes(attributes, 4, texture_width);
+	buffers["extras"] = to_texture_bytes(extras, 4, texture_width);
+	buffers["texture_width"] = texture_width;
 	buffers["clusters"] = to_bytes(clusters.data(), clusters.size());
 	buffers["groups"] = to_bytes(groups.data(), groups.size());
 	buffers["counts"] = to_bytes(counts.data(), counts.size());
@@ -1194,7 +1214,7 @@ TypedArray<PackedInt32Array> ClusterRenderer::_read_list(const bool p_shadow) {
 	for (int i = 0; i < data.size() / DRAW_SIZE; i++) {
 		const float *custom = draws + i * (DRAW_SIZE / sizeof(float)) + 16;
 		const int instance = int(custom[2]);
-		const int *id = ids.getptr(int(custom[0]));
+		const int *id = ids.getptr(int(custom[0]) + ((int(custom[1]) >> 8) << 24)); // As in cluster_common.glsl
 		if (id && instance >= 0 && instance < int(lists.size()) && !lists[instance].has(*id)) {
 			lists[instance].push_back(*id);
 		}

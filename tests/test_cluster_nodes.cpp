@@ -4,7 +4,10 @@
 #include <vector>
 
 #include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/orm_material3d.hpp>
 #include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/plane_mesh.hpp>
 #include <godot_cpp/classes/sphere_mesh.hpp>
 
 #include "cluster_instance_3d.h"
@@ -393,6 +396,101 @@ void test_settings(Node *p_root) {
 	EXPECT_TRUE(a->get_cluster_renderer()->get_cluster_mesh()->matches(mesh));
 }
 
+// Holes from the alpha of the texture, vertex colors and material, also in shadows
+void test_cutout(Node *p_root) {
+	const Ref<Image> image = Image::create_empty(64, 64, false, Image::FORMAT_RGBA8);
+	for (int y = 0; y < 64; y++) {
+		for (int x = 0; x < 64; x++) {
+			image->set_pixel(x, y, Color(x / 64.f, .8f, y / 64.f, (x / 8 + y / 8) % 2 ? .9f : .1f));
+		}
+	}
+	const Ref<ImageTexture> texture = ImageTexture::create_from_image(image);
+	for (const bool orm : { false, true }) {
+		// Godot only updates the shader of a material between frames, so each look needs its own
+		const auto make = [&](const float p_threshold) {
+			Ref<BaseMaterial3D> material = orm ? Ref<BaseMaterial3D>(memnew(ORMMaterial3D)) : Ref<BaseMaterial3D>(make_material(Color(1.f, 1.f, 1.f)));
+			material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, texture);
+			material->set_texture_filter(BaseMaterial3D::TEXTURE_FILTER_NEAREST);
+			material->set_cull_mode(orm ? BaseMaterial3D::CULL_BACK : BaseMaterial3D::CULL_DISABLED);
+			if (p_threshold > 0.f) {
+				material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
+				material->set_alpha_scissor_threshold(p_threshold);
+			}
+			return material;
+		};
+		NodeScene scene(p_root);
+		MeshInstance3D *floor = scene.add<MeshInstance3D>(Transform3D(Basis(Vector3(1.f, 0.f, 0.f), .5f), Vector3(0.f, -2.f, -1.f)));
+		Ref<PlaneMesh> plane;
+		plane.instantiate();
+		plane->set_size(Vector2(20.f, 20.f));
+		floor->set_mesh(plane);
+		ClusterInstance3D *node = scene.add_mesh(make_mesh(make(0.f)));
+		node->set_scale(V3(4.f));
+		node->set_cluster_error(.1f);
+		node->set_use_clusters(false);
+		const Ref<Image> solid = scene.get_image();
+		node->set_mesh(make_mesh(make(.95f)));
+		const Ref<Image> nothing = scene.get_image();
+		const Ref<BaseMaterial3D> material = make(.5f);
+		node->set_mesh(make_mesh(material));
+		const Ref<Image> expected = scene.get_image();
+		EXPECT_TRUE(compare(solid, expected) > 2.);
+
+		node->set_use_clusters(true);
+		EXPECT_TRUE(wait_for_clusters(scene, node));
+		double difference = compare(expected, scene.get_image());
+		UtilityFunctions::print("Difference to cutouts: ", difference);
+		EXPECT_TRUE(difference < .5);
+
+		// Clusters that just came into view are drawn by another shader
+		MeshInstance3D *wall = scene.add<MeshInstance3D>(Transform3D(Basis(Vector3(1.f, 0.f, 0.f), Math::PI * .5f), Vector3(0.f, 0.f, 5.f)));
+		wall->set_mesh(plane);
+		wall->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		scene.draw(4);
+		wall->set_visible(false);
+		scene.draw();
+		const Ref<Image> late = scene.viewport->get_texture()->get_image();
+		EXPECT_TRUE(node->get_cluster_renderer()->read_late_count() > 0);
+		difference = compare(expected, late);
+		UtilityFunctions::print("Difference to late cutouts: ", difference);
+		EXPECT_TRUE(difference < 1.);
+
+		// Changes are noticed
+		material->set_alpha_scissor_threshold(.95f);
+		EXPECT_TRUE(compare(nothing, scene.get_image()) < .1);
+		material->set_transparency(BaseMaterial3D::TRANSPARENCY_DISABLED);
+		EXPECT_TRUE(compare(solid, scene.get_image()) < .5);
+		material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR);
+		material->set_alpha_antialiasing(BaseMaterial3D::ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE);
+		check_fallback(scene, node, "Alpha antialiasing", __LINE__);
+	}
+}
+
+// Large meshes need wider textures, and too large ones are drawn by Godot
+void test_sizes(Node *p_root) {
+	NodeScene scene(p_root);
+	const Ref<ArrayMesh> mesh = make_mesh(make_material(), 128);
+	ClusterInstance3D *node = scene.add_mesh(mesh);
+	node->set_cluster_error(.1f);
+	node->set_use_clusters(false);
+	const Ref<Image> expected = scene.get_image();
+	ClusterRenderer::set_max_texture_height(8);
+	node->set_use_clusters(true);
+	EXPECT_TRUE(wait_for_clusters(scene, node));
+	EXPECT_TRUE(compare(expected, scene.get_image()) < .5);
+	memdelete(node);
+	scene.draw(2);
+	ClusterRenderer::set_max_texture_height(1);
+	node = scene.add_mesh(mesh);
+	for (int i = 0; i < 500 && !node->get_cluster_status().contains("too many"); i++) {
+		scene.draw();
+		OS::get_singleton()->delay_msec(10);
+	}
+	check_fallback(scene, node, "too many triangles", __LINE__);
+	EXPECT_TRUE(compare(expected, scene.get_image()) < .1);
+	ClusterRenderer::set_max_texture_height(0);
+}
+
 void test_saved(Node *p_root) {
 	NodeScene scene(p_root);
 	const Ref<ArrayMesh> mesh = make_mesh();
@@ -531,6 +629,8 @@ void test_cluster_nodes(Node *p_root) {
 	}
 	test_drawing(p_root);
 	test_settings(p_root);
+	test_cutout(p_root);
+	test_sizes(p_root);
 	test_saved(p_root);
 	test_multimesh(p_root);
 	test_many(p_root);

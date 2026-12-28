@@ -13,7 +13,7 @@ It's made for solid meshes with a lot of triangles, such as rocks, cliffs, ruins
 It doesn't help with grass, leaves, or simple meshes. It needs:
 
 - The Forward+ renderer
-- Opaque `StandardMaterial3D` or `ORMMaterial3D` materials, without custom shaders
+- `StandardMaterial3D` or `ORMMaterial3D` materials that are opaque or use alpha scissor, without custom shaders
 - A single camera, and no reflection probes that see the meshes
 
 When something isn't supported, the mesh is drawn by Godot as usual, so nothing disappears.

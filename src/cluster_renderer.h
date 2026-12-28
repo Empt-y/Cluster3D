@@ -31,7 +31,7 @@ class ClusterRenderer : public RefCounted {
 	CLASS_NAME();
 
 public:
-	static constexpr int TEXTURE_WIDTH = 4096; // Also in cluster_material.glsl
+	static constexpr int MIN_TEXTURE_BITS = 12;
 	static constexpr int MAX_EXACT_FLOAT = 1 << 24; // Indices are sent to the vertex shader as floats
 	static constexpr int DEFAULT_MAX_CLUSTERS = 1 << 18; // Uses up to 20MB for each list
 
@@ -80,7 +80,7 @@ private:
 		Ref<ShaderMaterial> late_material;
 		Ref<ShaderMaterial> shadow_material;
 		uint64_t material_key = 0;
-		int shadow_cull_mode = -1;
+		uint64_t shadow_key = 0;
 	};
 
 	Ref<ClusterMesh> _cluster_mesh;
@@ -117,7 +117,9 @@ private:
 	Ref<ShaderMaterial> _late_material;
 	HashMap<uint64_t, Ref<Shader>> _shaders; // For copies of other materials, from their code key
 	HashMap<uint64_t, Ref<Shader>> _late_shaders;
-	Ref<Shader> _shadow_shaders[3]; // For each cull mode
+	HashMap<uint64_t, Ref<Shader>> _shadow_shaders; // From the cull mode, and the code key of cutout materials
+	static int _max_texture_height;
+	int _texture_bits = MIN_TEXTURE_BITS; // Cluster data is in textures with a width of 1 << this
 	Ref<ArrayMesh> _empty_mesh; // As many vertices as the largest cluster
 	AABB _mesh_aabb;
 	std::vector<Surface> _surfaces;
@@ -191,6 +193,8 @@ public:
 	~ClusterRenderer();
 
 	static bool is_supported();
+	static void set_max_texture_height(const int p_height) { _max_texture_height = p_height; } // For tests, 0 for the limit of the GPU
+	static bool is_too_large(const Ref<ClusterMesh> &p_mesh);
 	static void set_timestamps_enabled(const bool p_enabled); // For measuring
 
 	void set_cluster_mesh(const Ref<ClusterMesh> &p_mesh);

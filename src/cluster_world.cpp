@@ -113,6 +113,9 @@ const char *ClusterWorld::_get_mesh_problem(const ClusterBatch &p_batch) const {
 	if (!p_batch.clusters->is_built()) {
 		return "The mesh can't be split into clusters";
 	}
+	if (ClusterRenderer::is_too_large(p_batch.clusters)) {
+		return "The mesh has too many triangles";
+	}
 	const PackedInt32Array &offsets = p_batch.clusters->get_surface_offsets();
 	if (offsets.size() != p_batch.materials.size() + 1) {
 		return "The surfaces of the mesh have changed";

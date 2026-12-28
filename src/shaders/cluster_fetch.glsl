@@ -9,24 +9,24 @@ uniform highp sampler2D _cluster_indices : filter_nearest, repeat_disable;
 uniform highp sampler2D _cluster_vertices : filter_nearest, repeat_disable; // Position, normal
 uniform highp sampler2D _cluster_attributes : filter_nearest, repeat_disable; // UV, color rg, color ba
 uniform highp sampler2D _cluster_extras : filter_nearest, repeat_disable; // UV2, tangent
+uniform int _cluster_texture_bits = 12; // The width of these textures is 1 << this
 group_uniforms;
 
-const int CLUSTER_TEXTURE_BITS = 12; // ClusterRenderer::TEXTURE_WIDTH is 1 << this
-
 ivec2 cluster_to_texel(int index) {
-	return ivec2(index & ((1 << CLUSTER_TEXTURE_BITS) - 1), index >> CLUSTER_TEXTURE_BITS);
+	return ivec2(index & ((1 << _cluster_texture_bits) - 1), index >> _cluster_texture_bits);
 }
 
 // Where to read a vertex, from VERTEX_ID and INSTANCE_CUSTOM
 ivec2 get_cluster_texel(int vertex_id, vec4 custom) {
 	int triangle = vertex_id / 3;
 	int corner = vertex_id % 3;
-	if (triangle >= int(custom.y)) {
+	int packed = int(custom.y);
+	if (triangle >= (packed & 255)) {
 		// Small clusters don't use all triangles. This makes one without a size, so nothing is drawn
 		triangle = 0;
 		corner = 0;
 	}
-	int index = (int(custom.x) + triangle) * 3 + corner;
+	int index = (int(custom.x) + ((packed >> 8) << 24) + triangle) * 3 + corner;
 	return cluster_to_texel(int(texelFetch(_cluster_indices, cluster_to_texel(index), 0).r));
 }
 

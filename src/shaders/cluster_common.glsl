@@ -36,7 +36,7 @@ struct Instance {
 struct Draw { // One instance in a MultiMesh with colors and custom data
 	vec4 transform[3];
 	vec4 color;
-	vec4 custom; // First triangle, triangle count, instance, debug color
+	vec4 custom; // First triangle (low bits), triangle count + first triangle (high bits) * 256, instance, debug color
 };
 
 const uint STEPS = 8; // How much detail can be left out if there isn't enough space. Also in cluster_fit.glsl
@@ -165,7 +165,8 @@ Draw make_draw(const uint p_instance, const uint p_cluster, const uint p_debug_c
 	Draw draw;
 	draw.transform = instance.transform;
 	draw.color = instance.color;
-	draw.custom = vec4(float(cluster.first_triangle), float(cluster.triangle_count), float(p_instance), debug_color);
+	draw.custom = vec4(float(cluster.first_triangle & 0xffffffu), float(cluster.triangle_count + ((cluster.first_triangle >> 24) << 8)),
+			float(p_instance), debug_color); // Floats are exact up to 24 bits
 	return draw;
 }
 )"

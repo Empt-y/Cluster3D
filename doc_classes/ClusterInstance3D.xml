@@ -4,15 +4,16 @@
 		A [MeshInstance3D] that is drawn as many small clusters, each with its own level of detail.
 	</brief_description>
 	<description>
-		Use this in place of a [MeshInstance3D] for solid, detailed meshes such as rocks. It doesn't help with grass, leaves, or simple meshes.
+		Use this in place of a [MeshInstance3D] for solid, detailed meshes such as rocks. It doesn't help with grass, or simple meshes. Parts that are thinner than [member cluster_error] on screen, such as leaves far away, can disappear. Use a lower value if this is noticeable.
 		The mesh is split into clusters of up to 128 triangles. For each one, the GPU picks a level of detail so that the error on screen stays below about [member cluster_error], and skips it if it is off screen or hidden. Nodes with the same mesh, materials and settings are drawn together.
 		The mesh is drawn as usual whenever clusters can't be used. [method get_cluster_status] says why. This is the case when:
 		- Not using the Forward+ renderer.
 		- More than one camera sees the mesh, such as in multiple editor viewports, in a [SubViewport] that shares the world, or in XR.
 		- A visible [ReflectionProbe] sees the mesh. Set [member VisualInstance3D.layers] and [member ReflectionProbe.cull_mask] so it doesn't.
-		- A material isn't an opaque [StandardMaterial3D] or [ORMMaterial3D], or uses alpha scissor, distance or proximity fade, a next pass, billboards, grow, per-vertex shading, special depth or stencil settings, height maps, refraction, subsurface scattering or detail textures.
+		- A material isn't a [StandardMaterial3D] or [ORMMaterial3D], or uses transparency other than [constant BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR], alpha antialiasing, distance or proximity fade, a next pass, billboards, grow, per-vertex shading, special depth or stencil settings, height maps, refraction, subsurface scattering or detail textures.
 		- [member GeometryInstance3D.material_overlay], [member GeometryInstance3D.transparency], [member GeometryInstance3D.visibility_range_begin], [member GeometryInstance3D.visibility_range_fade_mode] or [member Node3D.visibility_parent] are used.
 		- The mesh has a [Skin] or blend shapes.
+		- The mesh has more vertices or triangles than fit in the textures of the GPU. This is usually about 16 million vertices, or 40 million triangles.
 	</description>
 	<tutorials>
 	</tutorials>
