@@ -27,7 +27,7 @@ In the demo, with 2,000 rocks of 176,000 triangles at 1080p on an RTX 3070 Lapto
 
 ## How to Use It
 
-1. Copy `addons/cluster_3d` into your project. Enable Cluster3D in `Project Settings > Plugins`, and restart Godot.
+1. Get the addon. Until there is a release, open the newest successful run under [Actions](https://github.com/Empt-y/Cluster3D/actions) and download `cluster_3d` (needs a GitHub account), or [build it](#building). Then copy `addons/cluster_3d` into your project. Enable Cluster3D in `Project Settings > Plugins`, and restart Godot.
 2. Right click a `MeshInstance3D`, select `Change Type`, and pick `ClusterInstance3D`. For many copies, use `ClusterMultiMeshInstance3D` in place of a `MultiMeshInstance3D`.
 3. Optional: press `Save Clusters...` in the inspector. Otherwise they are built in the background whenever the mesh is loaded.
 

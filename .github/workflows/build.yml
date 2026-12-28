@@ -1,0 +1,105 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Oldest supported version, matching api_version in SConstruct
+  GODOT_VERSION: 4.6-stable
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, macos]
+        target: [debug, release]
+        include:
+          - { platform: windows, os: windows-latest, arch: x86_64, godot: win64.exe, run: win64_console.exe }
+          # An older version, so the library also works on older systems
+          - { platform: linux, os: ubuntu-22.04, arch: x86_64, godot: linux.x86_64, run: linux.x86_64 }
+          - { platform: macos, os: macos-latest, arch: universal, godot: macos.universal }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+      - run: python -m pip install scons==4.10.1
+
+      - name: Load build cache
+        uses: actions/cache@v6
+        with:
+          path: .scons-cache
+          key: ${{ matrix.platform }}-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: ${{ matrix.platform }}-${{ matrix.target }}-
+
+      - name: Build
+        env:
+          SCONS_CACHE: ${{ github.workspace }}/.scons-cache
+        run: scons platform=${{ matrix.platform }} arch=${{ matrix.arch }} target=template_${{ matrix.target }} -j4
+
+      # Without a GPU, so tests that draw are skipped
+      - name: Test
+        if: matrix.target == 'debug'
+        run: |
+          name="Godot_v${GODOT_VERSION}_${{ matrix.godot }}"
+          mkdir godot
+          curl -fsSL -o godot/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/${name}.zip"
+          unzip -q godot/godot.zip -d godot
+          if [ "${{ matrix.platform }}" = macos ]; then
+            godot=godot/Godot.app/Contents/MacOS/Godot
+          else
+            godot="godot/Godot_v${GODOT_VERSION}_${{ matrix.run }}"
+          fi
+          # Godot can crash the first time it imports a small project with an extension
+          "$godot" --headless --path project --import || "$godot" --headless --path project --import
+          "$godot" --headless --path project --script res://tests/run_tests.gd 2>&1 | tee test.log
+          grep -q "Cluster3D tests complete: .* 0 failures" test.log
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: library-${{ matrix.platform }}-${{ matrix.target }}
+          path: |
+            project/addons/cluster_3d/
+            !project/addons/cluster_3d/bin/*.lib
+            !project/addons/cluster_3d/bin/*.exp
+          retention-days: 3
+
+  package:
+    name: Addon for all platforms
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: library-*
+          path: addon/addons/cluster_3d
+          merge-multiple: true
+      - run: |
+          cp README.md LICENSE.txt addon/addons/cluster_3d/
+          cp src/thirdparty/meshoptimizer/LICENSE.md addon/addons/cluster_3d/LICENSE_meshoptimizer.md
+          find addon -type f | sort
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cluster_3d
+          path: addon
