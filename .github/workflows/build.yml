@@ -32,7 +32,8 @@ jobs:
           - { platform: windows, os: windows-latest, arch: x86_64, godot: win64.exe, run: win64_console.exe }
           # An older version, so the library also works on older systems
           - { platform: linux, os: ubuntu-22.04, arch: x86_64, godot: linux.x86_64, run: linux.x86_64 }
-          - { platform: macos, os: macos-latest, arch: universal, godot: macos.universal }
+          # Intel, as GitHub is often short of Apple silicon runners. The library works on both
+          - { platform: macos, os: macos-15-intel, arch: universal, godot: macos.universal }
     defaults:
       run:
         shell: bash
@@ -49,8 +50,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .scons-cache
-          key: ${{ matrix.platform }}-${{ matrix.target }}-${{ github.sha }}
-          restore-keys: ${{ matrix.platform }}-${{ matrix.target }}-
+          key: ${{ matrix.os }}-${{ matrix.target }}-${{ github.sha }}
+          restore-keys: ${{ matrix.os }}-${{ matrix.target }}-
 
       - name: Build
         env:
