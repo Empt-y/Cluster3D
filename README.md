@@ -4,7 +4,7 @@ A Godot addon that draws detailed meshes as many small clusters of triangles, ea
 
 The GPU picks how much detail each cluster needs on screen, and skips those that are off screen or hidden behind something. Changes between levels are hard to see, and there are no LOD meshes to make.
 
-**This is experimental.** It has been tested on one Windows PC with an NVIDIA GPU, with Godot 4.6 and 4.8. The Linux and macOS builds are untested.
+**This is experimental.** It has been tested on one Windows PC with an NVIDIA GPU, with Godot 4.6 and 4.8. The Linux and macOS builds pass the tests that don't draw anything, but nobody has tried them with a GPU yet.
 
 ## Is It for You?
 

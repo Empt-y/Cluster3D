@@ -64,7 +64,8 @@ jobs:
           name="Godot_v${GODOT_VERSION}_${{ matrix.godot }}"
           mkdir godot
           curl -fsSL -o godot/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/${name}.zip"
-          unzip -q godot/godot.zip -d godot
+          # The Windows runner has no unzip
+          unzip -q godot/godot.zip -d godot || python -m zipfile -e godot/godot.zip godot
           if [ "${{ matrix.platform }}" = macos ]; then
             godot=godot/Godot.app/Contents/MacOS/Godot
           else
